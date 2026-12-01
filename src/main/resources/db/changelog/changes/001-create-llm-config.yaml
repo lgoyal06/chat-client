@@ -1,0 +1,85 @@
+databaseChangeLog:
+  - changeSet:
+      id: 001-create-llm-config
+      author: lalit
+      comment: >
+        LLM configurations (MySQL 8). MySQL has no native sequences, so the id sequence is a one-row table
+        (llm_config_seq.next_val). Hibernate (@SequenceGenerator) and the BEFORE INSERT trigger both take ids
+        from it, so application inserts, Liquibase seed data and manual SQL never produce conflicting ids.
+      preConditions:
+        - onFail: MARK_RAN
+        - not:
+            - tableExists:
+                tableName: llm_config
+      changes:
+        # --- sequence (table-based) ---
+        - createTable:
+            tableName: llm_config_seq
+            columns:
+              - column:
+                  name: next_val
+                  type: BIGINT
+                  constraints:
+                    nullable: false
+        - insert:
+            tableName: llm_config_seq
+            columns:
+              - column: { name: next_val, valueNumeric: 1 }
+        # --- table ---
+        - createTable:
+            tableName: llm_config
+            columns:
+              - column:
+                  name: id
+                  type: BIGINT
+                  defaultValueNumeric: 0          # 0 = "not supplied" -> trigger assigns from the sequence
+                  constraints:
+                    primaryKey: true
+                    nullable: false
+              - column:
+                  name: provider
+                  type: VARCHAR(20)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: model_name
+                  type: VARCHAR(100)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: temperature
+                  type: DECIMAL(3,2)
+              - column:
+                  name: max_tokens
+                  type: INT
+              - column:
+                  name: active
+                  type: BOOLEAN
+                  defaultValueBoolean: false
+                  constraints:
+                    nullable: false
+              - column:
+                  name: created_at
+                  type: DATETIME(6)
+                  defaultValueComputed: CURRENT_TIMESTAMP(6)
+              - column:
+                  name: updated_at
+                  type: DATETIME(6)
+        - addUniqueConstraint:
+            tableName: llm_config
+            columnNames: provider, model_name
+            constraintName: uk_llm_config_provider_model
+        # --- inserts without an id take the next value from the sequence ---
+        - sql:
+            dbms: mysql
+            splitStatements: false
+            stripComments: false
+            sql: |
+              CREATE TRIGGER trg_llm_config_id BEFORE INSERT ON llm_config
+              FOR EACH ROW
+              BEGIN
+                IF NEW.id IS NULL OR NEW.id = 0 THEN
+                  UPDATE llm_config_seq SET next_val = LAST_INSERT_ID(next_val + 1);
+                  SET NEW.id = LAST_INSERT_ID() - 1;
+                END IF;
+              END

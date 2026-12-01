@@ -1,0 +1,89 @@
+databaseChangeLog:
+  - changeSet:
+      id: 004-create-code-list
+      author: lalit
+      comment: Generic reference data (code lists) for UI dropdowns, e.g. LLM_PROVIDER, LLM_MODEL, TRAVEL_MODE (MySQL 8). Ids from the table-based sequence code_list_seq (Hibernate + BEFORE INSERT trigger).
+      preConditions:
+        - onFail: MARK_RAN
+        - not:
+            - tableExists:
+                tableName: code_list
+      changes:
+        # --- sequence (table-based; MySQL has no native sequences) ---
+        - createTable:
+            tableName: code_list_seq
+            columns:
+              - column:
+                  name: next_val
+                  type: BIGINT
+                  constraints:
+                    nullable: false
+        - insert:
+            tableName: code_list_seq
+            columns:
+              - column: { name: next_val, valueNumeric: 1 }
+        # --- table ---
+        - createTable:
+            tableName: code_list
+            columns:
+              - column:
+                  name: id
+                  type: BIGINT
+                  defaultValueNumeric: 0          # 0 = "not supplied" -> trigger assigns from the sequence
+                  constraints:
+                    primaryKey: true
+                    nullable: false
+              - column:
+                  name: code_type
+                  type: VARCHAR(50)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: code
+                  type: VARCHAR(100)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: label
+                  type: VARCHAR(200)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: parent_code
+                  type: VARCHAR(100)
+              - column:
+                  name: sort_order
+                  type: INT
+                  defaultValueNumeric: 0
+                  constraints:
+                    nullable: false
+              - column:
+                  name: active
+                  type: BOOLEAN
+                  defaultValueBoolean: true
+                  constraints:
+                    nullable: false
+        - addUniqueConstraint:
+            tableName: code_list
+            columnNames: code_type, code
+            constraintName: uk_code_list_type_code
+        - createIndex:
+            tableName: code_list
+            indexName: idx_code_list_type
+            columns:
+              - column:
+                  name: code_type
+        # --- inserts without an id (e.g. loadData, manual SQL) take the next value from the sequence ---
+        - sql:
+            dbms: mysql
+            splitStatements: false
+            stripComments: false
+            sql: |
+              CREATE TRIGGER trg_code_list_id BEFORE INSERT ON code_list
+              FOR EACH ROW
+              BEGIN
+                IF NEW.id IS NULL OR NEW.id = 0 THEN
+                  UPDATE code_list_seq SET next_val = LAST_INSERT_ID(next_val + 1);
+                  SET NEW.id = LAST_INSERT_ID() - 1;
+                END IF;
+              END

@@ -1,0 +1,17 @@
+databaseChangeLog:
+  - changeSet:
+      id: 005-load-code-list-data
+      author: lalit
+      comment: Initial reference data. To add values later, create a NEW changeset (do not edit this one once applied).
+      changes:
+        - loadData:
+            tableName: code_list
+            file: db/changelog/data/code_list.csv
+            separator: ","
+            columns:
+              - column: { name: code_type,   type: STRING }
+              - column: { name: code,        type: STRING }
+              - column: { name: label,       type: STRING }
+              - column: { name: parent_code, type: STRING }
+              - column: { name: sort_order,  type: NUMERIC }
+              - column: { name: active,      type: BOOLEAN }

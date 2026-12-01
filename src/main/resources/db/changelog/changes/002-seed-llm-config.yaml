@@ -1,0 +1,60 @@
+databaseChangeLog:
+  - changeSet:
+      id: 002-seed-llm-config
+      author: lalit
+      comment: >
+        One starter configuration per supported model (same list as LLM_MODEL in code_list.csv).
+        Ids come from the llm_config_seq sequence (via trigger). Claude Sonnet 5.5 is active.
+        Claude: no temperature (Anthropic API rejects sampling options).
+        OpenAI GPT-6.2: no temperature (reasoning models); GPT-4o: 0.7.
+      changes:
+        - insert:
+            tableName: llm_config
+            columns:
+              - column: { name: provider,    value: ANTHROPIC }
+              - column: { name: model_name,  value: "claude-opus-5-5" }
+              - column: { name: max_tokens,  valueNumeric: 1024 }
+              - column: { name: active,      valueBoolean: false }
+        - insert:
+            tableName: llm_config
+            columns:
+              - column: { name: provider,    value: ANTHROPIC }
+              - column: { name: model_name,  value: "claude-sonnet-5-5" }
+              - column: { name: max_tokens,  valueNumeric: 1024 }
+              - column: { name: active,      valueBoolean: true }
+        - insert:
+            tableName: llm_config
+            columns:
+              - column: { name: provider,    value: ANTHROPIC }
+              - column: { name: model_name,  value: "claude-haiku-5-5" }
+              - column: { name: max_tokens,  valueNumeric: 1024 }
+              - column: { name: active,      valueBoolean: false }
+        - insert:
+            tableName: llm_config
+            columns:
+              - column: { name: provider,    value: ANTHROPIC }
+              - column: { name: model_name,  value: "claude-fable-5-2" }
+              - column: { name: max_tokens,  valueNumeric: 1024 }
+              - column: { name: active,      valueBoolean: false }
+        - insert:
+            tableName: llm_config
+            columns:
+              - column: { name: provider,    value: OPENAI }
+              - column: { name: model_name,  value: "gpt-6.2-astra" }
+              - column: { name: max_tokens,  valueNumeric: 1024 }
+              - column: { name: active,      valueBoolean: false }
+        - insert:
+            tableName: llm_config
+            columns:
+              - column: { name: provider,    value: OPENAI }
+              - column: { name: model_name,  value: "gpt-6.2-sol" }
+              - column: { name: max_tokens,  valueNumeric: 1024 }
+              - column: { name: active,      valueBoolean: false }
+        - insert:
+            tableName: llm_config
+            columns:
+              - column: { name: provider,    value: OPENAI }
+              - column: { name: model_name,  value: "gpt-4o" }
+              - column: { name: temperature, valueNumeric: 0.7 }
+              - column: { name: max_tokens,  valueNumeric: 1024 }
+              - column: { name: active,      valueBoolean: false }

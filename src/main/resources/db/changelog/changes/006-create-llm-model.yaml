@@ -1,0 +1,74 @@
+databaseChangeLog:
+  - changeSet:
+      id: 006-create-llm-model
+      author: lalit
+      comment: >
+        Model catalogue with per-model request rules (pure data, read live; no restart needed to change it).
+        Replaces the LLM_MODEL code list and the per-provider temperature rules from application.properties.
+        token_param: which request parameter carries the output limit (max_tokens | max_completion_tokens).
+        Ids from the table-based sequence llm_model_seq (Hibernate + BEFORE INSERT trigger), as for llm_config.
+      preConditions:
+        - onFail: MARK_RAN
+        - not:
+            - tableExists:
+                tableName: llm_model
+      changes:
+        - createTable:
+            tableName: llm_model_seq
+            columns:
+              - column: { name: next_val, type: BIGINT, constraints: { nullable: false } }
+        - insert:
+            tableName: llm_model_seq
+            columns:
+              - column: { name: next_val, valueNumeric: 1 }
+        - createTable:
+            tableName: llm_model
+            columns:
+              - column:
+                  name: id
+                  type: BIGINT
+                  defaultValueNumeric: 0          # 0 = "not supplied" -> trigger assigns from the sequence
+                  constraints: { primaryKey: true, nullable: false }
+              - column: { name: provider,             type: VARCHAR(20),  constraints: { nullable: false } }
+              - column: { name: model_code,           type: VARCHAR(100), constraints: { nullable: false } }
+              - column: { name: label,                type: VARCHAR(200), constraints: { nullable: false } }
+              - column: { name: sort_order,           type: INT,          defaultValueNumeric: 0, constraints: { nullable: false } }
+              - column: { name: active,               type: BOOLEAN,      defaultValueBoolean: true, constraints: { nullable: false } }
+              - column: { name: supports_temperature, type: BOOLEAN,      defaultValueBoolean: false, constraints: { nullable: false } }
+              - column: { name: min_temperature,      type: "DECIMAL(3,2)" }
+              - column: { name: max_temperature,      type: "DECIMAL(3,2)" }
+              - column: { name: token_param,          type: VARCHAR(40),  constraints: { nullable: false } }
+              - column: { name: default_max_tokens,   type: INT,          constraints: { nullable: false } }
+              - column: { name: max_tokens_limit,     type: INT }
+        - addUniqueConstraint:
+            tableName: llm_model
+            columnNames: provider, model_code
+            constraintName: uk_llm_model_provider_code
+        - sql:
+            dbms: mysql
+            splitStatements: false
+            stripComments: false
+            sql: |
+              CREATE TRIGGER trg_llm_model_id BEFORE INSERT ON llm_model
+              FOR EACH ROW
+              BEGIN
+                IF NEW.id IS NULL OR NEW.id = 0 THEN
+                  UPDATE llm_model_seq SET next_val = LAST_INSERT_ID(next_val + 1);
+                  SET NEW.id = LAST_INSERT_ID() - 1;
+                END IF;
+              END
+        # ---- catalogue: Anthropic (no sampling options; max_tokens)
+        - insert: { tableName: llm_model, columns: [ {column: {name: provider, value: ANTHROPIC}}, {column: {name: model_code, value: claude-opus-5-5}},   {column: {name: label, value: "Claude Opus 5.5"}},   {column: {name: sort_order, valueNumeric: 1}}, {column: {name: supports_temperature, valueBoolean: false}}, {column: {name: token_param, value: max_tokens}}, {column: {name: default_max_tokens, valueNumeric: 1024}} ] }
+        - insert: { tableName: llm_model, columns: [ {column: {name: provider, value: ANTHROPIC}}, {column: {name: model_code, value: claude-sonnet-5-5}}, {column: {name: label, value: "Claude Sonnet 5.5"}}, {column: {name: sort_order, valueNumeric: 2}}, {column: {name: supports_temperature, valueBoolean: false}}, {column: {name: token_param, value: max_tokens}}, {column: {name: default_max_tokens, valueNumeric: 1024}} ] }
+        - insert: { tableName: llm_model, columns: [ {column: {name: provider, value: ANTHROPIC}}, {column: {name: model_code, value: claude-haiku-5-5}},  {column: {name: label, value: "Claude Haiku 5.5"}},  {column: {name: sort_order, valueNumeric: 3}}, {column: {name: supports_temperature, valueBoolean: false}}, {column: {name: token_param, value: max_tokens}}, {column: {name: default_max_tokens, valueNumeric: 1024}} ] }
+        - insert: { tableName: llm_model, columns: [ {column: {name: provider, value: ANTHROPIC}}, {column: {name: model_code, value: claude-fable-5-2}},  {column: {name: label, value: "Claude Fable 5.2"}},  {column: {name: sort_order, valueNumeric: 4}}, {column: {name: supports_temperature, valueBoolean: false}}, {column: {name: token_param, value: max_tokens}}, {column: {name: default_max_tokens, valueNumeric: 1024}} ] }
+        # ---- catalogue: OpenAI (reasoning models: no temperature; all: max_completion_tokens)
+        - insert: { tableName: llm_model, columns: [ {column: {name: provider, value: OPENAI}}, {column: {name: model_code, value: gpt-6.2-astra}}, {column: {name: label, value: "GPT-6.2 Astra"}}, {column: {name: sort_order, valueNumeric: 1}}, {column: {name: supports_temperature, valueBoolean: false}}, {column: {name: token_param, value: max_completion_tokens}}, {column: {name: default_max_tokens, valueNumeric: 1024}} ] }
+        - insert: { tableName: llm_model, columns: [ {column: {name: provider, value: OPENAI}}, {column: {name: model_code, value: gpt-6.2-sol}},   {column: {name: label, value: "GPT-6.2 Sol"}},   {column: {name: sort_order, valueNumeric: 2}}, {column: {name: supports_temperature, valueBoolean: false}}, {column: {name: token_param, value: max_completion_tokens}}, {column: {name: default_max_tokens, valueNumeric: 1024}} ] }
+        - insert: { tableName: llm_model, columns: [ {column: {name: provider, value: OPENAI}}, {column: {name: model_code, value: gpt-4o}},        {column: {name: label, value: "GPT-4o"}},        {column: {name: sort_order, valueNumeric: 3}}, {column: {name: supports_temperature, valueBoolean: true}}, {column: {name: min_temperature, valueNumeric: 0.0}}, {column: {name: max_temperature, valueNumeric: 2.0}}, {column: {name: token_param, value: max_completion_tokens}}, {column: {name: default_max_tokens, valueNumeric: 1024}} ] }
+        # ---- the model list now lives in llm_model; retire the LLM_MODEL code list rows
+        - update:
+            tableName: code_list
+            columns:
+              - column: { name: active, valueBoolean: false }
+            where: code_type = 'LLM_MODEL'
