@@ -1,0 +1,48 @@
+databaseChangeLog:
+  # More examples for every intent, in the ways customers actually write (short forms, "no show", "money back",
+  # Indian English, bus / train / flight). More varied wording -> higher similarity scores -> fewer LLM calls.
+  # example_text is unique; none of these repeat 002 or 005.
+  - changeSet:
+      id: 006-intent-examples-customer-wording
+      author: lalit
+      changes:
+        - sql:
+            dbms: mysql
+            splitStatements: true
+            stripComments: false
+            sql: |
+              INSERT INTO intent_example (intent_id, example_text, created_by) VALUES
+                (1, 'How much will I get back if I cancel', 'system'),
+                (1, 'Cancellation charges for my ticket', 'system'),
+                (1, 'What is the cancellation fee', 'system'),
+                (1, 'How much money is refunded on cancellation', 'system'),
+                (1, 'If I cancel 6 hours before, how much refund', 'system'),
+                (1, 'I want to cancel my ticket for tomorrow, how much will I get', 'system'),
+                (1, 'Refund percentage on cancellation', 'system'),
+                (1, 'Cancel 1 day before journey, refund amount', 'system'),
+                (1, 'Will I lose money if I cancel today', 'system'),
+                (1, 'How much is the refund if my bus leaves in 2 hours', 'system'),
+                (2, 'No show policy', 'system'),
+                (2, 'I missed my train, what now', 'system'),
+                (2, 'Bus left without me, refund?', 'system'),
+                (2, 'I reached late and missed the bus', 'system'),
+                (2, 'I forgot to cancel and did not travel', 'system'),
+                (2, 'Flight missed, can I claim refund', 'system'),
+                (3, 'When will I get my money back', 'system'),
+                (3, 'Refund status, when will it come', 'system'),
+                (3, 'How long does refund take', 'system'),
+                (3, 'It has been 3 days, still no refund', 'system'),
+                (3, 'Refund time for cancelled ticket', 'system'),
+                (3, 'When is the refund credited', 'system'),
+                (4, 'Will I get refund in my bank account', 'system'),
+                (4, 'Can the refund come to UPI', 'system'),
+                (4, 'Refund mode', 'system'),
+                (4, 'I paid by credit card, where will the refund go', 'system'),
+                (4, 'Can I get the refund to a different account', 'system'),
+                (4, 'Can I get refund as wallet credit', 'system'),
+                (5, 'Book a ticket from Delhi to Mumbai', 'system'),
+                (5, 'What is the train timing tomorrow', 'system'),
+                (5, 'Change my seat', 'system'),
+                (5, 'Is the flight on time', 'system'),
+                (5, 'Recommend a hotel in Goa', 'system'),
+                (5, 'What is the fare for a bus to Pune', 'system')

@@ -1,15 +1,14 @@
 package com.example.chat_client.service;
 
-import lombok.extern.slf4j.Slf4j;
-import com.example.chat_client.dto.LLMSettings;
 import com.example.chat_client.dto.ActiveLlmSnapshot;
-import com.example.chat_client.enums.CodeTypes;
+import com.example.chat_client.dto.LLMSettings;
 import com.example.chat_client.entity.LlmConfig;
 import com.example.chat_client.entity.LlmModel;
+import com.example.chat_client.entity.LlmProvider;
 import com.example.chat_client.event.ActiveLlmChangedEvent;
-import com.example.chat_client.enums.LLMProviders;
 import com.example.chat_client.repository.LlmConfigRepository;
 
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -17,149 +16,187 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
+import java.util.stream.Collectors;
 
 /**
- * CRUD + "which config is active" for llm_config.
- * Whenever the active configuration changes, an {@link ActiveLlmChangedEvent} is published;
- * after commit, ActiveLlmRedisSync reloads this node from the DB, updates the Redis copy and notifies the other nodes.
+ * Configurations of the AI model screen (table llm_config, the only table the admin writes).
+ * Every value is checked against the master row in llm_model: a field the model does not accept, or a value
+ * outside its limits, is rejected with 400. When the active configuration changes, an ActiveLlmChangedEvent is
+ * published; after commit ActiveLlmRedisSync writes Redis and notifies every node.
  */
 @Slf4j
 @Service
 @Transactional(readOnly = true)
 public class LlmConfigService {
 
+    private static final int MAX_STOP_WORDS = 4;
+    private static final int MIN_THINKING_BUDGET = 1024;
+
     private final LlmConfigRepository repo;
     private final ApplicationEventPublisher events;
-    private final CodeListService codeLists;
-    private final LlmModelService models;
+    private final LlmModelService masters;
 
-    public LlmConfigService(LlmConfigRepository repo, ApplicationEventPublisher events,
-                            CodeListService codeLists, LlmModelService models) {
+    public LlmConfigService(LlmConfigRepository repo, ApplicationEventPublisher events, LlmModelService masters) {
         this.repo = repo;
         this.events = events;
-        this.codeLists = codeLists;
-        this.models = models;
+        this.masters = masters;
     }
 
     public List<LlmConfig> findAll() { return repo.findAllByOrderByIdAsc(); }
 
     public LlmConfig findById(Long id) {
         return repo.findById(id).orElseThrow(() ->
-                new ResponseStatusException(HttpStatus.NOT_FOUND, "LLM configuration " + id + " not found"));
-    }
-
-    public Optional<LlmConfig> findActive() { return repo.findFirstByActiveTrue(); }
-
-    /**
-     * Active row from the DB (source of truth) with its model rules.
-     * Own read transaction: also called right after another transaction committed (AFTER_COMMIT listener).
-     */
-    @Transactional(propagation = Propagation.REQUIRES_NEW, readOnly = true)
-    public Optional<ActiveLlmSnapshot> loadActiveSnapshot() {
-        return repo.findFirstByActiveTrue().map(this::snapshotOf);
+                new ResponseStatusException(HttpStatus.NOT_FOUND, "Configuration " + id + " not found"));
     }
 
     public LlmConfig getActive() {
         return repo.findFirstByActiveTrue().orElseThrow(() ->
-                new ResponseStatusException(HttpStatus.CONFLICT,
-                        "No active LLM configuration. Activate one via PUT /api/llm/configs/{id}/activate"));
+                new ResponseStatusException(HttpStatus.CONFLICT, "No active configuration. Activate one first."));
+    }
+
+    /** Active configuration from MySQL; own read transaction (also called right after a commit). */
+    @Transactional(propagation = Propagation.REQUIRES_NEW, readOnly = true)
+    public Optional<ActiveLlmSnapshot> loadActiveSnapshot() {
+        return repo.findFirstByActiveTrue().map(ActiveLlmSnapshot::of);
     }
 
     @Transactional
     public LlmConfig create(LLMSettings s) {
-        validate(s);
-        if (repo.existsByProviderAndModelNameIgnoreCase(s.provider(), s.modelName().trim()))
-            throw duplicate(s);
-        LlmConfig saved = repo.save(new LlmConfig(s));
-        // First configuration ever? Make it active automatically.
-        if (repo.findFirstByActiveTrue().isEmpty()) {
+        Checked v = validate(s);
+        if (repo.existsByConfigNameIgnoreCase(v.name)) throw duplicate(v.name);
+        LlmConfig c = LlmConfig.create(s.updatedBy());
+        copy(c, s, v);
+        LlmConfig saved = repo.save(c);
+        if (repo.findFirstByActiveTrue().isEmpty()) {            // first configuration: make it active
             saved.setActive(true);
             saved = repo.saveAndFlush(saved);
             publishActiveChanged(saved);
         }
+        log.info("Configuration created: id={} name={} model={}", saved.getId(), v.name, v.model.getModelCode());
         return saved;
     }
 
     @Transactional
     public LlmConfig update(Long id, LLMSettings s) {
-        validate(s);
-        LlmConfig existing = findById(id);
-        if (repo.existsByProviderAndModelNameIgnoreCaseAndIdNot(s.provider(), s.modelName().trim(), id))
-            throw duplicate(s);
-        existing.apply(s);
-        LlmConfig saved = repo.saveAndFlush(existing);
-        if (saved.isActive()) publishActiveChanged(saved);   // e.g. model / max tokens of the active row edited
+        Checked v = validate(s);
+        LlmConfig c = findById(id);
+        if (repo.existsByConfigNameIgnoreCaseAndIdNot(v.name, id)) throw duplicate(v.name);
+        copy(c, s, v);
+        LlmConfig saved = repo.saveAndFlush(c);
+        if (saved.isActive()) publishActiveChanged(saved);      // the live configuration was edited
+        log.info("Configuration updated: id={} name={} model={}", id, v.name, v.model.getModelCode());
         return saved;
     }
 
     @Transactional
     public void delete(Long id) {
-        LlmConfig existing = findById(id);
-        if (existing.isActive())
-            throw new ResponseStatusException(HttpStatus.CONFLICT,
-                    "Cannot delete the active configuration. Activate another one first.");
-        repo.delete(existing);
+        LlmConfig c = findById(id);
+        if (c.isActive())
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Cannot delete the active configuration. Activate another one first.");
+        repo.delete(c);
+        log.info("Configuration deleted: id={}", id);
     }
 
     @Transactional
-    public LlmConfig activate(Long id) {
+    public LlmConfig activate(Long id, String updatedBy) {
         LlmConfig target = findById(id);
+        if (!target.getModel().isEnabled() || !target.getProvider().isEnabled())
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "The model of this configuration is no longer enabled");
         repo.deactivateAll();
-        LlmConfig reloaded = findById(target.getId());   // context was cleared by the bulk update
+        LlmConfig reloaded = findById(target.getId());          // persistence context cleared by the bulk update
         reloaded.setActive(true);
+        if (updatedBy != null && !updatedBy.isBlank()) reloaded.setUpdatedBy(updatedBy);
         LlmConfig saved = repo.saveAndFlush(reloaded);
         publishActiveChanged(saved);
         return saved;
     }
 
-    /** Delivered to listeners only after this transaction commits (see ActiveLlmRedisSync). */
     private void publishActiveChanged(LlmConfig active) {
-        log.info("Active LLM changed in DB transaction: {}/{} (configId={}); sync runs after commit",
-                active.getProvider(), active.getModelName(), active.getId());
+        log.info("Active configuration changed in DB transaction: {} ({}/{}); sync runs after commit",
+                active.getConfigName(), active.getProvider().getProviderCode(), active.getModel().getModelCode());
         events.publishEvent(new ActiveLlmChangedEvent(active.getId()));
     }
 
-    /** Configuration + its model's request rules (from llm_model). */
-    private ActiveLlmSnapshot snapshotOf(LlmConfig c) {
-        Optional<LlmModel> model = models.find(c.getProvider(), c.getModelName());
-        if (model.isEmpty())
-            log.warn("Model {}/{} of configuration {} is not in the catalogue; using provider defaults",
-                    c.getProvider(), c.getModelName(), c.getId());
-        return ActiveLlmSnapshot.of(c, model);
+    private void copy(LlmConfig c, LLMSettings s, Checked v) {
+        c.apply(v.name, blankToNull(s.description()), v.provider, v.model, s.maxTokens(), s.temperature(), s.topP(),
+                s.topK(), v.stopWords, s.presencePenalty(), s.frequencyPenalty(), v.thinkingOn,
+                v.thinkingOn ? s.thinkingBudget() : null, blankToNull(s.reasoningEffort()), s.updatedBy());
     }
 
-    private void validate(LLMSettings s) {
-        LLMProviders p = s.provider();
-        // Provider from the LLM_PROVIDER code list; model from the llm_model catalogue.
-        boolean providerListed = codeLists.values(CodeTypes.LLM_PROVIDER, null).stream()
-                .anyMatch(i -> i.code().equals(p.name()));
-        if (!providerListed)
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Provider " + p + " is not available");
-        String modelCode = s.modelName().trim();
-        LlmModel model = models.findActive(p, modelCode).orElseThrow(() ->
-                new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                        "Model " + modelCode + " is not supported for provider " + p + "; choose one from the list"));
+    /** Validated input plus the resolved master rows. */
+    private record Checked(String name, LlmProvider provider, LlmModel model, String stopWords, boolean thinkingOn) { }
 
-        // Per-model rules from llm_model (live data, no restart needed when they change).
-        Double t = s.temperature();
-        if (t != null && !model.isSupportsTemperature())
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    p + " / " + modelCode + " does not support temperature; leave it empty");
-        if (t != null && ((model.getMinTemperature() != null && t < model.getMinTemperature())
-                || (model.getMaxTemperature() != null && t > model.getMaxTemperature())))
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    modelCode + " temperature must be between " + model.getMinTemperature()
-                            + " and " + model.getMaxTemperature());
+    private Checked validate(LLMSettings s) {
+        String name = s.configName().strip();
+        LlmProvider p = masters.provider(s.providerId()).filter(LlmProvider::isEnabled)
+                .filter(LlmModelService::supported)
+                .orElseThrow(() -> bad("Provider " + s.providerId() + " is not available"));
+        LlmModel m = masters.model(s.modelId()).filter(LlmModel::isEnabled)
+                .orElseThrow(() -> bad("Model " + s.modelId() + " is not available"));
+        if (!m.getProvider().getId().equals(p.getId()))
+            throw bad(m.getModelName() + " is not a " + p.getProviderName() + " model");
+        String model = m.getModelName();
+
         Integer maxTokens = s.maxTokens();
-        if (maxTokens != null && model.getMaxTokensLimit() != null && maxTokens > model.getMaxTokensLimit())
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    modelCode + " max tokens cannot exceed " + model.getMaxTokensLimit());
+        if (maxTokens != null && m.getMaxTokensLimit() != null && maxTokens > m.getMaxTokensLimit())
+            throw bad(model + ": max tokens cannot exceed " + m.getMaxTokensLimit());
+
+        if (s.temperature() != null) {
+            if (!m.isTemperatureAllowed()) throw notAllowed(model, "temperature");
+            if ((m.getTemperatureMin() != null && s.temperature() < m.getTemperatureMin())
+                    || (m.getTemperatureMax() != null && s.temperature() > m.getTemperatureMax()))
+                throw bad(model + ": temperature must be between " + m.getTemperatureMin() + " and " + m.getTemperatureMax());
+        }
+        if (s.topP() != null) {
+            if (!m.isTopPAllowed()) throw notAllowed(model, "top P");
+            if (s.topP() <= 0 || s.topP() > 1) throw bad("Top P must be greater than 0 and at most 1");
+        }
+        if (s.topK() != null && !m.isTopKAllowed()) throw notAllowed(model, "top K");
+
+        String stopWords = null;
+        if (s.stopWords() != null && !s.stopWords().isBlank()) {
+            if (!m.isStopWordsAllowed()) throw notAllowed(model, "stop words");
+            List<String> words = Arrays.stream(s.stopWords().split(",")).map(String::strip).filter(w -> !w.isEmpty()).toList();
+            if (words.size() > MAX_STOP_WORDS) throw bad("At most " + MAX_STOP_WORDS + " stop words");
+            stopWords = words.stream().collect(Collectors.joining(","));
+        }
+        for (Double penalty : new Double[] { s.presencePenalty(), s.frequencyPenalty() }) {
+            if (penalty == null) continue;
+            if (!m.isPenaltyAllowed()) throw notAllowed(model, "penalties");
+            if (penalty < -2 || penalty > 2) throw bad("Penalties must be between -2 and 2");
+        }
+
+        boolean thinkingOn = Boolean.TRUE.equals(s.thinkingOn());
+        if (thinkingOn) {
+            if (!m.isThinkingAllowed()) throw notAllowed(model, "thinking");
+            Integer budget = s.thinkingBudget();
+            int effectiveMax = maxTokens != null ? maxTokens : m.getDefaultMaxTokens();
+            if (budget == null || budget < MIN_THINKING_BUDGET)
+                throw bad("Thinking budget is required when thinking is on (at least " + MIN_THINKING_BUDGET + ")");
+            if (m.getThinkingBudgetMax() != null && budget > m.getThinkingBudgetMax())
+                throw bad(model + ": thinking budget cannot exceed " + m.getThinkingBudgetMax());
+            if (budget >= effectiveMax)
+                throw bad("Thinking budget must be lower than max tokens (" + effectiveMax + ")");
+            if (s.temperature() != null) throw bad("Leave temperature empty when thinking is on");
+        }
+        if (s.reasoningEffort() != null && !s.reasoningEffort().isBlank() && !m.isReasoningEffortAllowed())
+            throw notAllowed(model, "reasoning effort");
+
+        return new Checked(name, p, m, stopWords, thinkingOn);
     }
 
-    private ResponseStatusException duplicate(LLMSettings s) {
-        return new ResponseStatusException(HttpStatus.CONFLICT,
-                s.provider() + " / " + s.modelName() + " already exists");
+    private static String blankToNull(String s) { return s == null || s.isBlank() ? null : s.strip(); }
+
+    private static ResponseStatusException bad(String msg) { return new ResponseStatusException(HttpStatus.BAD_REQUEST, msg); }
+
+    private static ResponseStatusException notAllowed(String model, String field) {
+        return bad(model + " does not accept " + field + "; leave it empty");
+    }
+
+    private static ResponseStatusException duplicate(String name) {
+        return new ResponseStatusException(HttpStatus.CONFLICT, "A configuration named \"" + name + "\" already exists");
     }
 }

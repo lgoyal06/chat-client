@@ -4,9 +4,6 @@ import com.example.chat_client.dto.LLMProviderInfo;
 import com.example.chat_client.dto.LLMSettings;
 import com.example.chat_client.dto.LlmConfigResponse;
 import com.example.chat_client.dto.LlmModelInfo;
-import com.example.chat_client.enums.CodeTypes;
-import com.example.chat_client.enums.LLMProviders;
-import com.example.chat_client.service.CodeListService;
 import com.example.chat_client.service.LlmConfigService;
 import com.example.chat_client.service.LlmModelService;
 
@@ -17,10 +14,9 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
 
-import java.util.Arrays;
 import java.util.List;
 
-/** CRUD for LLM configurations + provider metadata for the UI. */
+/** AI model screen: master data (read-only) and configurations (CRUD + activate). */
 @Slf4j
 @Tag(name = "LLM configuration", description = "Manage LLM providers, models and the active configuration")
 @RestController
@@ -28,38 +24,29 @@ import java.util.List;
 public class LLMConfigController {
 
     private final LlmConfigService service;
-    private final CodeListService codeLists;
-    private final LlmModelService models;
+    private final LlmModelService masters;
 
-    public LLMConfigController(LlmConfigService service, CodeListService codeLists, LlmModelService models) {
+    public LLMConfigController(LlmConfigService service, LlmModelService masters) {
         this.service = service;
-        this.codeLists = codeLists;
-        this.models = models;
+        this.masters = masters;
     }
 
-    @Operation(summary = "Providers with their active models and per-model request rules (read live from the DB)")
+    @Operation(summary = "Providers (master table) with their enabled models and what each model accepts")
     @GetMapping("/providers")
     public List<LLMProviderInfo> providers() {
         long start = System.currentTimeMillis();
         log.info("START GET /api/llm/providers");
-        // Providers listed in code_list (LLM_PROVIDER) that this application actually supports, in code_list order.
-        List<LLMProviderInfo> result = codeLists.values(CodeTypes.LLM_PROVIDER, null).stream()
-                .filter(item -> Arrays.stream(LLMProviders.values()).anyMatch(p -> p.name().equals(item.code())))
-                .map(item -> {
-                    LLMProviders p = LLMProviders.valueOf(item.code());
-                    return new LLMProviderInfo(p, item.label(), models.activeModels(p));
-                })
-                .toList();
+        List<LLMProviderInfo> result = masters.providers();
         log.info("END GET /api/llm/providers count={} took={}ms", result.size(), System.currentTimeMillis() - start);
         return result;
     }
 
-    @Operation(summary = "Active models with their request rules, optionally for one provider (read live from the DB)")
+    @Operation(summary = "Enabled models (master table), optionally of one provider")
     @GetMapping("/models")
-    public List<LlmModelInfo> models(@RequestParam(required = false) LLMProviders provider) {
+    public List<LlmModelInfo> models(@RequestParam(required = false) Long providerId) {
         long start = System.currentTimeMillis();
-        log.info("START GET /api/llm/models provider={}", provider);
-        List<LlmModelInfo> result = models.activeModels(provider);
+        log.info("START GET /api/llm/models providerId={}", providerId);
+        List<LlmModelInfo> result = masters.models(providerId);
         log.info("END GET /api/llm/models count={} took={}ms", result.size(), System.currentTimeMillis() - start);
         return result;
     }
@@ -80,8 +67,8 @@ public class LLMConfigController {
         long start = System.currentTimeMillis();
         log.info("START GET /api/llm/configs/active");
         LlmConfigResponse result = LlmConfigResponse.from(service.getActive());
-        log.info("END GET /api/llm/configs/active id={} provider={} model={} took={}ms",
-                result.id(), result.provider(), result.modelName(), System.currentTimeMillis() - start);
+        log.info("END GET /api/llm/configs/active id={} name={} model={} took={}ms",
+                result.id(), result.configName(), result.modelCode(), System.currentTimeMillis() - start);
         return result;
     }
 
@@ -100,20 +87,20 @@ public class LLMConfigController {
     @ResponseStatus(HttpStatus.CREATED)
     public LlmConfigResponse create(@Valid @RequestBody LLMSettings settings) {
         long start = System.currentTimeMillis();
-        log.info("START POST /api/llm/configs provider={} model={} temperature={} maxTokens={}",
-                settings.provider(), settings.modelName(), settings.temperature(), settings.maxTokens());
+        log.info("START POST /api/llm/configs name={} providerId={} modelId={}",
+                settings.configName(), settings.providerId(), settings.modelId());
         LlmConfigResponse result = LlmConfigResponse.from(service.create(settings));
         log.info("END POST /api/llm/configs id={} active={} took={}ms",
                 result.id(), result.active(), System.currentTimeMillis() - start);
         return result;
     }
 
-    @Operation(summary = "Update provider, model, temperature or max tokens")
+    @Operation(summary = "Update a configuration")
     @PutMapping("/configs/{id}")
     public LlmConfigResponse update(@PathVariable Long id, @Valid @RequestBody LLMSettings settings) {
         long start = System.currentTimeMillis();
-        log.info("START PUT /api/llm/configs/{} provider={} model={} temperature={} maxTokens={}",
-                id, settings.provider(), settings.modelName(), settings.temperature(), settings.maxTokens());
+        log.info("START PUT /api/llm/configs/{} name={} providerId={} modelId={}",
+                id, settings.configName(), settings.providerId(), settings.modelId());
         LlmConfigResponse result = LlmConfigResponse.from(service.update(id, settings));
         log.info("END PUT /api/llm/configs/{} active={} took={}ms", id, result.active(), System.currentTimeMillis() - start);
         return result;
@@ -132,12 +119,12 @@ public class LLMConfigController {
     /** Make this configuration the one used by /api/chat/ask. */
     @Operation(summary = "Activate a configuration; all others become inactive")
     @PutMapping("/configs/{id}/activate")
-    public LlmConfigResponse activate(@PathVariable Long id) {
+    public LlmConfigResponse activate(@PathVariable Long id, @RequestParam(required = false) String updatedBy) {
         long start = System.currentTimeMillis();
         log.info("START PUT /api/llm/configs/{}/activate", id);
-        LlmConfigResponse result = LlmConfigResponse.from(service.activate(id));
-        log.info("END PUT /api/llm/configs/{}/activate provider={} model={} took={}ms",
-                id, result.provider(), result.modelName(), System.currentTimeMillis() - start);
+        LlmConfigResponse result = LlmConfigResponse.from(service.activate(id, updatedBy));
+        log.info("END PUT /api/llm/configs/{}/activate name={} model={} took={}ms",
+                id, result.configName(), result.modelCode(), System.currentTimeMillis() - start);
         return result;
     }
 }

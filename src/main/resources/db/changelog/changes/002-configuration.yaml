@@ -1,0 +1,107 @@
+databaseChangeLog:
+  # Configuration: written by admins on the screens (AI model, Refund policy, Assistant training), cached
+  # MySQL -> Redis -> memory. The rows below are the starting values.
+  - changeSet:
+      id: 002-configuration
+      author: lalit
+      changes:
+        - sql:
+            dbms: mysql
+            splitStatements: true
+            stripComments: false
+            sql: |
+              CREATE TABLE llm_config (
+                id                 BIGINT       NOT NULL AUTO_INCREMENT,
+                config_name        VARCHAR(100) NOT NULL,
+                description        VARCHAR(500) NULL,
+                provider_id        BIGINT       NOT NULL,
+                model_id           BIGINT       NOT NULL,
+                max_tokens         INT          NULL,
+                temperature        DECIMAL(3,2) NULL,
+                top_p              DECIMAL(3,2) NULL,
+                top_k              INT          NULL,
+                stop_words         VARCHAR(500) NULL,
+                presence_penalty   DECIMAL(3,2) NULL,
+                frequency_penalty  DECIMAL(3,2) NULL,
+                thinking_on        BOOLEAN      NOT NULL DEFAULT FALSE,
+                thinking_budget    INT          NULL,
+                reasoning_effort   VARCHAR(10)  NULL,
+                is_active          BOOLEAN      NOT NULL DEFAULT FALSE,
+                created_by         VARCHAR(100) NULL,
+                updated_by         VARCHAR(100) NULL,
+                created_at         DATETIME(6)  NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+                updated_at         DATETIME(6)  NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+                CONSTRAINT pk_llm_config PRIMARY KEY (id),
+                CONSTRAINT uk_llm_config_name UNIQUE (config_name),
+                CONSTRAINT fk_llm_config_provider FOREIGN KEY (provider_id) REFERENCES llm_provider (id),
+                CONSTRAINT fk_llm_config_model FOREIGN KEY (model_id) REFERENCES llm_model (id),
+                CONSTRAINT ck_llm_config_effort CHECK (reasoning_effort IS NULL OR reasoning_effort IN ('low', 'medium', 'high'))
+              );
+              CREATE TABLE refund_rule (
+                id                  BIGINT       NOT NULL AUTO_INCREMENT,
+                rule_code           VARCHAR(40)  NOT NULL,
+                rule_name           VARCHAR(120) NOT NULL,
+                min_minutes_before  INT          NULL,
+                refund_percent      INT          NOT NULL,
+                is_no_show          BOOLEAN      NOT NULL DEFAULT FALSE,
+                display_order       INT          NOT NULL DEFAULT 0,
+                is_active           BOOLEAN      NOT NULL DEFAULT TRUE,
+                created_by          VARCHAR(100) NOT NULL DEFAULT 'system',
+                updated_by          VARCHAR(100) NOT NULL DEFAULT 'system',
+                created_at          DATETIME(6)  NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+                updated_at          DATETIME(6)  NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+                CONSTRAINT pk_refund_rule PRIMARY KEY (id),
+                CONSTRAINT uk_refund_rule_code UNIQUE (rule_code),
+                CONSTRAINT ck_refund_rule_percent CHECK (refund_percent BETWEEN 0 AND 100),
+                CONSTRAINT ck_refund_rule_band CHECK (is_no_show OR min_minutes_before IS NOT NULL)
+              );
+              CREATE TABLE intent_example (
+                id            BIGINT       NOT NULL AUTO_INCREMENT,
+                intent_id     BIGINT       NOT NULL,
+                example_text  VARCHAR(500) NOT NULL,
+                is_active     BOOLEAN      NOT NULL DEFAULT TRUE,
+                created_by    VARCHAR(100) NOT NULL DEFAULT 'system',
+                created_at    DATETIME(6)  NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+                CONSTRAINT pk_intent_example PRIMARY KEY (id),
+                CONSTRAINT uk_intent_example_text UNIQUE (example_text),
+                CONSTRAINT fk_intent_example_intent FOREIGN KEY (intent_id) REFERENCES intent (id)
+              );
+              INSERT INTO llm_config (config_name, provider_id, model_id, max_tokens, temperature, is_active, created_by, updated_by) VALUES
+                ('Claude Opus 5.5',   1, 1, 1024, NULL, FALSE, 'system', 'system'),
+                ('Claude Sonnet 5.5', 1, 2, 1024, NULL, TRUE,  'system', 'system'),
+                ('Claude Haiku 5.5',  1, 3, 1024, NULL, FALSE, 'system', 'system'),
+                ('Claude Fable 5.2',  1, 4, 1024, NULL, FALSE, 'system', 'system'),
+                ('GPT-6.2 Astra',     2, 5, 1024, NULL, FALSE, 'system', 'system'),
+                ('GPT-6.2 Sol',       2, 6, 1024, NULL, FALSE, 'system', 'system'),
+                ('GPT-4o',            2, 7, 1024, 0.70, FALSE, 'system', 'system');
+              INSERT INTO refund_rule (rule_code, rule_name, min_minutes_before, refund_percent, is_no_show, display_order) VALUES
+                ('FROM_1441_MIN', 'Cancel more than 24 hours before departure', 1441, 90, FALSE, 1),
+                ('FROM_360_MIN',  'Cancel 6 to 24 hours before departure',       360, 50, FALSE, 2),
+                ('FROM_0_MIN',    'Cancel less than 6 hours before departure',     0,  0, FALSE, 3),
+                ('NO_SHOW',       'No-show (did not board)',                     NULL,  0, TRUE,  4);
+              INSERT INTO intent_example (intent_id, example_text) VALUES
+                (1, 'How much refund will I get if I cancel my ticket'),
+                (1, 'I cancel 10 hours before departure, what is my refund'),
+                (1, 'What percentage do I get back if I cancel two days before the flight'),
+                (1, 'If I cancel my train ticket now how much money comes back'),
+                (1, 'Refund amount for cancelling 3 hours before the bus'),
+                (1, 'Will I get a full refund if I cancel early'),
+                (1, 'How much is deducted when I cancel my booking'),
+                (2, 'I missed my flight, do I get any refund'),
+                (2, 'I did not board the train, can I get my money back'),
+                (2, 'What happens to my refund if I do not show up'),
+                (2, 'I missed the bus, is there a refund'),
+                (3, 'When will I receive my refund'),
+                (3, 'How many days does the refund take'),
+                (3, 'How long until the money is back in my account'),
+                (3, 'My refund has not arrived yet, how long does it take'),
+                (4, 'Where will my refund be credited'),
+                (4, 'Will the refund go to my card or wallet'),
+                (4, 'Can I get the refund in cash'),
+                (4, 'Which account will the refund be paid to'),
+                (5, 'What is the capital of India'),
+                (5, 'Write me a poem about the sea'),
+                (5, 'Who won the cricket match yesterday'),
+                (5, 'Explain how to write a Java program'),
+                (5, 'What is the weather today'),
+                (5, 'Tell me a joke')

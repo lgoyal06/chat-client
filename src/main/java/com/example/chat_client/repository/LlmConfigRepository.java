@@ -1,7 +1,6 @@
 package com.example.chat_client.repository;
 
 import com.example.chat_client.entity.LlmConfig;
-import com.example.chat_client.enums.LLMProviders;
 
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
@@ -16,10 +15,9 @@ public interface LlmConfigRepository extends JpaRepository<LlmConfig, Long> {
 
     Optional<LlmConfig> findFirstByActiveTrue();
 
-    boolean existsByProviderAndModelNameIgnoreCase(LLMProviders provider, String modelName);
+    boolean existsByConfigNameIgnoreCase(String configName);
 
-    boolean existsByProviderAndModelNameIgnoreCaseAndIdNot(LLMProviders provider, String modelName, Long id);
-
+    boolean existsByConfigNameIgnoreCaseAndIdNot(String configName, Long id);
 
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("update LlmConfig c set c.active = false where c.active = true")

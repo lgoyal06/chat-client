@@ -13,10 +13,10 @@ import org.springframework.context.event.EventListener;
 import org.springframework.dao.DataAccessException;
 import org.springframework.data.redis.connection.Message;
 import org.springframework.data.redis.connection.MessageListener;
+import org.springframework.data.redis.connection.SubscriptionListener;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.listener.ChannelTopic;
 import org.springframework.data.redis.listener.RedisMessageListenerContainer;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
@@ -31,17 +31,18 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * Node memory = what each chat request uses.
  *
  * <pre>
- * Read (startup, message, check): Redis first -> memory.
+ * Read (startup, message, (re)subscribe to the channel): Redis first -> memory.
  *        Not in Redis   -> DB -> memory, and write it to Redis.
- *        Redis down     -> startup/message: DB -> memory.  check: do nothing.
+ *        Redis down     -> startup/message: DB -> memory.
  * Change (admin node, after commit): DB -> memory -> Redis copy -> PUBLISH "changed".
- *        Redis down     -> this node switches; the Redis write + publish is retried by the check
- *                          until Redis is back, so Redis never keeps an old config.
+ *        Redis down     -> this node switches; the Redis write + publish happens when the node
+ *                          re-subscribes (Redis back), so Redis never keeps an old config.
+ * No polling: only events (admin change, pub/sub message, (re)subscription).
  * </pre>
  */
 @Slf4j
 @Component
-public class ActiveLlmRedisSync implements MessageListener {
+public class ActiveLlmRedisSync implements MessageListener, SubscriptionListener {
 
     private final StringRedisTemplate redis;
     private final LlmRouter router;
@@ -84,15 +85,31 @@ public class ActiveLlmRedisSync implements MessageListener {
         CorrelationId.runWith(cid != null ? cid : "redis-" + shortId(), () -> refresh("Redis message", true));
     }
 
-    /** Safety net: pub/sub is fire-and-forget, so a node can miss a message (Redis down, reconnecting). */
-    @Scheduled(fixedDelayString = "${app.llm.sync.check-interval-ms}",
-               initialDelayString = "${app.llm.sync.check-interval-ms}")
-    public void check() {
-        CorrelationId.runWith("check-" + shortId(), () -> {
-            if (pendingPublish.get()) publishChange("retry of earlier change");
-            else refresh("periodic check", false);
+    /**
+     * Subscription event (instead of polling). Fires when this node's subscription to the channel is confirmed:
+     * at startup and after every reconnect to Redis. A node can only miss a pub/sub message while it is not
+     * subscribed, so re-reading Redis here catches up on anything it missed; and if a change on this node could not
+     * reach Redis (Redis was down), it is written and published now that Redis is back.
+     */
+    @Override
+    public void onChannelSubscribed(byte[] channel, long count) {
+        CorrelationId.runWith("subscribed-" + shortId(), () -> {
+            if (pendingPublish.get()) publishChange("Redis back: publishing earlier change");
+            else refresh("subscribed to channel", false);
         });
     }
+
+    @Override
+    public void onChannelUnsubscribed(byte[] channel, long count) {
+        log.warn("Unsubscribed from {} (Redis connection lost?); will catch up when subscribed again",
+                new String(channel, StandardCharsets.UTF_8));
+    }
+
+    @Override
+    public void onPatternSubscribed(byte[] pattern, long count) { }
+
+    @Override
+    public void onPatternUnsubscribed(byte[] pattern, long count) { }
 
     /** Redis first; not found -> DB (and write it to Redis). Redis down -> DB only if {@code dbIfRedisDown}. */
     private void refresh(String reason, boolean dbIfRedisDown) {

@@ -1,0 +1,46 @@
+databaseChangeLog:
+  # Housekeeping inside MySQL (event scheduler, on by default in MySQL 8): one run, not one per application node.
+  # Deletes in batches of 10,000 to keep locks short. Needs event_scheduler=ON and the EVENT privilege.
+  - changeSet:
+      id: 004-cleanup-intent-review
+      author: lalit
+      changes:
+        - sql:
+            dbms: mysql
+            splitStatements: false
+            stripComments: false
+            sql: |
+              CREATE EVENT IF NOT EXISTS ev_intent_review_cleanup
+              ON SCHEDULE EVERY 1 DAY STARTS (CURRENT_DATE + INTERVAL 1 DAY + INTERVAL 150 MINUTE)
+              DO
+              BEGIN
+                REPEAT
+                  DELETE FROM intent_review WHERE created_at < NOW() - INTERVAL 30 DAY LIMIT 10000;
+                UNTIL ROW_COUNT() = 0 END REPEAT;
+              END
+      rollback:
+        - sql:
+            sql: DROP EVENT IF EXISTS ev_intent_review_cleanup
+  - changeSet:
+      id: 004-cleanup-analytics
+      author: lalit
+      changes:
+        - sql:
+            dbms: mysql
+            splitStatements: false
+            stripComments: false
+            sql: |
+              CREATE EVENT IF NOT EXISTS ev_analytics_cleanup
+              ON SCHEDULE EVERY 1 DAY STARTS (CURRENT_DATE + INTERVAL 1 DAY + INTERVAL 165 MINUTE)
+              DO
+              BEGIN
+                REPEAT
+                  DELETE FROM chat_request WHERE created_at < NOW() - INTERVAL 90 DAY LIMIT 10000;
+                UNTIL ROW_COUNT() = 0 END REPEAT;
+                REPEAT
+                  DELETE FROM llm_call WHERE created_at < NOW() - INTERVAL 90 DAY LIMIT 10000;
+                UNTIL ROW_COUNT() = 0 END REPEAT;
+              END
+      rollback:
+        - sql:
+            sql: DROP EVENT IF EXISTS ev_analytics_cleanup

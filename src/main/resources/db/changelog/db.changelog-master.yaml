@@ -1,11 +1,15 @@
+# Baseline schema (3 Dec 2026) for a NEW, empty database. Older changesets 001-016 are retired
+# (_to_delete/old-changelog); do not run this against a database created by them.
 databaseChangeLog:
   - include:
-      file: db/changelog/changes/001-create-llm-config.yaml
+      file: db/changelog/changes/001-master-data.yaml      # llm_provider, llm_model, intent
   - include:
-      file: db/changelog/changes/002-seed-llm-config.yaml
+      file: db/changelog/changes/002-configuration.yaml    # llm_config, refund_rule, intent_example
   - include:
-      file: db/changelog/changes/004-create-code-list.yaml
+      file: db/changelog/changes/003-transactional.yaml    # intent_review, chat_request, llm_call
   - include:
-      file: db/changelog/changes/005-load-code-list-data.yaml
+      file: db/changelog/changes/004-cleanup-events.yaml   # 30-day / 90-day purge events
   - include:
-      file: db/changelog/changes/006-create-llm-model.yaml
+      file: db/changelog/changes/005-more-intent-examples.yaml   # more no-show examples
+  - include:
+      file: db/changelog/changes/006-intent-examples-customer-wording.yaml   # varied wording for all intents

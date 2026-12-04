@@ -45,6 +45,12 @@
 			<artifactId>spring-ai-starter-model-openai</artifactId>
 		</dependency>
 
+		<!-- Node-local (L1) answer cache; version managed by the Spring Boot BOM -->
+		<dependency>
+			<groupId>com.github.ben-manes.caffeine</groupId>
+			<artifactId>caffeine</artifactId>
+		</dependency>
+
 		<!-- Persistence: MySQL + JPA + Liquibase -->
 		<dependency>
 			<groupId>org.springframework.boot</groupId>

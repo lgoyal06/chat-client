@@ -1,0 +1,19 @@
+databaseChangeLog:
+  # More no-show examples in the customer's own words ("no show"): the starting examples only said
+  # "missed my flight" / "did not board", so "What in case of no show?" scored 0.267 and went to the LLM.
+  - changeSet:
+      id: 005-more-intent-examples
+      author: lalit
+      changes:
+        - sql:
+            dbms: mysql
+            splitStatements: true
+            stripComments: false
+            sql: |
+              INSERT INTO intent_example (intent_id, example_text, created_by) VALUES
+                (2, 'What in case of no show', 'system'),
+                (2, 'What happens in case of no show', 'system'),
+                (2, 'No show refund', 'system'),
+                (2, 'Is there any refund for a no show', 'system'),
+                (2, 'What if I do not show up for my bus', 'system'),
+                (2, 'I could not travel and did not cancel, will I get a refund', 'system')

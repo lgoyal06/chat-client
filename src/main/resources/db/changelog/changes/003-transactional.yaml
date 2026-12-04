@@ -1,0 +1,73 @@
+databaseChangeLog:
+  # Transactional: written by the application per request, in the background. Linked by request_id (correlation id).
+  - changeSet:
+      id: 003-transactional
+      author: lalit
+      changes:
+        - sql:
+            dbms: mysql
+            splitStatements: true
+            stripComments: false
+            sql: |
+              CREATE TABLE intent_review (
+                id                   BIGINT        NOT NULL AUTO_INCREMENT,
+                request_id           VARCHAR(100)  NULL,
+                question_text        VARCHAR(1000) NOT NULL,
+                top_intent_id        BIGINT        NOT NULL,
+                top_score            DECIMAL(5,4)  NOT NULL,
+                second_intent_id     BIGINT        NULL,
+                second_score         DECIMAL(5,4)  NULL,
+                status               VARCHAR(20)   NOT NULL DEFAULT 'NEW',
+                approved_intent_id   BIGINT        NULL,
+                approved_example_id  BIGINT        NULL,
+                reviewed_by          VARCHAR(100)  NULL,
+                reviewed_at          DATETIME(6)   NULL,
+                created_at           DATETIME(6)   NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+                CONSTRAINT pk_intent_review PRIMARY KEY (id),
+                CONSTRAINT ck_intent_review_status CHECK (status IN ('NEW', 'APPROVED', 'REJECTED')),
+                CONSTRAINT fk_intent_review_top      FOREIGN KEY (top_intent_id)       REFERENCES intent (id),
+                CONSTRAINT fk_intent_review_second   FOREIGN KEY (second_intent_id)    REFERENCES intent (id),
+                CONSTRAINT fk_intent_review_approved FOREIGN KEY (approved_intent_id)  REFERENCES intent (id),
+                CONSTRAINT fk_intent_review_example  FOREIGN KEY (approved_example_id) REFERENCES intent_example (id)
+              );
+              CREATE INDEX ix_intent_review_status_score ON intent_review (status, top_score, id);
+              CREATE INDEX ix_intent_review_status_reviewed ON intent_review (status, reviewed_at, id);
+              CREATE INDEX ix_intent_review_created ON intent_review (created_at);
+              CREATE TABLE chat_request (
+                id              BIGINT        NOT NULL AUTO_INCREMENT,
+                request_id      VARCHAR(100)  NOT NULL,
+                conversation_id VARCHAR(64)   NOT NULL,
+                node_id         VARCHAR(200)  NULL,
+                served_by       VARCHAR(20)   NOT NULL,
+                intent_id       BIGINT        NULL,
+                intent_score    DECIMAL(5,4)  NULL,
+                llm_calls       INT           NOT NULL,
+                tokens_used     INT           NOT NULL,
+                tokens_saved    INT           NOT NULL,
+                latency_ms      INT           NOT NULL,
+                created_at      DATETIME(6)   NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+                CONSTRAINT pk_chat_request PRIMARY KEY (id),
+                CONSTRAINT uk_chat_request_request UNIQUE (request_id),
+                CONSTRAINT fk_chat_request_intent FOREIGN KEY (intent_id) REFERENCES intent (id),
+                CONSTRAINT ck_chat_request_served_by CHECK (served_by IN ('CACHE_L1','CACHE_L2','TEMPLATE','RULE','CLARIFY','LLM'))
+              );
+              CREATE INDEX ix_chat_request_served_created ON chat_request (served_by, created_at);
+              CREATE INDEX ix_chat_request_created ON chat_request (created_at);
+              CREATE TABLE llm_call (
+                id            BIGINT        NOT NULL AUTO_INCREMENT,
+                request_id    VARCHAR(100)  NOT NULL,
+                purpose       VARCHAR(30)   NOT NULL,
+                model_id      BIGINT        NULL,
+                config_id     BIGINT        NULL,
+                input_tokens  INT           NOT NULL,
+                output_tokens INT           NOT NULL,
+                total_tokens  INT           NOT NULL,
+                finish_reason VARCHAR(30)   NULL,
+                latency_ms    INT           NOT NULL,
+                created_at    DATETIME(6)   NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+                CONSTRAINT pk_llm_call PRIMARY KEY (id),
+                CONSTRAINT fk_llm_call_model FOREIGN KEY (model_id) REFERENCES llm_model (id),
+                CONSTRAINT ck_llm_call_purpose CHECK (purpose IN ('ANSWER','TIME_EXTRACTION'))
+              );
+              CREATE INDEX ix_llm_call_request ON llm_call (request_id);
+              CREATE INDEX ix_llm_call_created ON llm_call (created_at)

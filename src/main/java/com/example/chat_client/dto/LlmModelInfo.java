@@ -1,16 +1,20 @@
 package com.example.chat_client.dto;
 
 import com.example.chat_client.entity.LlmModel;
-import com.example.chat_client.enums.LLMProviders;
 
-/** A selectable model and the rules the UI needs (temperature allowed/range, token defaults). */
-public record LlmModelInfo(LLMProviders provider, String code, String label, int sortOrder,
-                           boolean supportsTemperature, Double minTemperature, Double maxTemperature,
-                           String tokenParam, int defaultMaxTokens, Integer maxTokensLimit) {
+/** A model from the master table and what it accepts; the AI model screen shows fields based on this. */
+public record LlmModelInfo(Long id, Long providerId, String providerCode, String modelCode, String modelName,
+                           int displayOrder, String maxTokensParam, int defaultMaxTokens, Integer maxTokensLimit,
+                           boolean temperatureAllowed, Double temperatureMin, Double temperatureMax,
+                           boolean topPAllowed, boolean topKAllowed, boolean stopWordsAllowed, boolean penaltyAllowed,
+                           boolean thinkingAllowed, Integer thinkingBudgetMax, boolean reasoningEffortAllowed) {
 
     public static LlmModelInfo from(LlmModel m) {
-        return new LlmModelInfo(m.getProvider(), m.getModelCode(), m.getLabel(), m.getSortOrder(),
-                m.isSupportsTemperature(), m.getMinTemperature(), m.getMaxTemperature(),
-                m.getTokenParam(), m.getDefaultMaxTokens(), m.getMaxTokensLimit());
+        return new LlmModelInfo(m.getId(), m.getProvider().getId(), m.getProvider().getProviderCode(),
+                m.getModelCode(), m.getModelName(), m.getDisplayOrder(),
+                m.getMaxTokensParam(), m.getDefaultMaxTokens(), m.getMaxTokensLimit(),
+                m.isTemperatureAllowed(), m.getTemperatureMin(), m.getTemperatureMax(),
+                m.isTopPAllowed(), m.isTopKAllowed(), m.isStopWordsAllowed(), m.isPenaltyAllowed(),
+                m.isThinkingAllowed(), m.getThinkingBudgetMax(), m.isReasoningEffortAllowed());
     }
 }

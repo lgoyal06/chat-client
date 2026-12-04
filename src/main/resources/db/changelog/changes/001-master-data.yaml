@@ -1,0 +1,76 @@
+databaseChangeLog:
+  # Master data: read-only, loaded only here. No screen writes these tables; a new provider, model or intent
+  # is a new changeset (and usually code). Ids are fixed in the seed rows; AUTO_INCREMENT continues after them.
+  - changeSet:
+      id: 001-master-data
+      author: lalit
+      changes:
+        - sql:
+            dbms: mysql
+            splitStatements: true
+            stripComments: false
+            sql: |
+              CREATE TABLE llm_provider (
+                id             BIGINT       NOT NULL AUTO_INCREMENT,
+                provider_code  VARCHAR(20)  NOT NULL,
+                provider_name  VARCHAR(100) NOT NULL,
+                display_order  INT          NOT NULL DEFAULT 0,
+                is_enabled     BOOLEAN      NOT NULL DEFAULT TRUE,
+                CONSTRAINT pk_llm_provider PRIMARY KEY (id),
+                CONSTRAINT uk_llm_provider_code UNIQUE (provider_code)
+              );
+              CREATE TABLE llm_model (
+                id                        BIGINT       NOT NULL AUTO_INCREMENT,
+                provider_id               BIGINT       NOT NULL,
+                model_code                VARCHAR(100) NOT NULL,
+                model_name                VARCHAR(200) NOT NULL,
+                display_order             INT          NOT NULL DEFAULT 0,
+                is_enabled                BOOLEAN      NOT NULL DEFAULT TRUE,
+                max_tokens_param          VARCHAR(30)  NOT NULL,
+                default_max_tokens        INT          NOT NULL,
+                max_tokens_limit          INT          NULL,
+                temperature_allowed       BOOLEAN      NOT NULL DEFAULT FALSE,
+                temperature_min           DECIMAL(3,2) NULL,
+                temperature_max           DECIMAL(3,2) NULL,
+                top_p_allowed             BOOLEAN      NOT NULL DEFAULT FALSE,
+                top_k_allowed             BOOLEAN      NOT NULL DEFAULT FALSE,
+                stop_words_allowed        BOOLEAN      NOT NULL DEFAULT FALSE,
+                penalty_allowed           BOOLEAN      NOT NULL DEFAULT FALSE,
+                thinking_allowed          BOOLEAN      NOT NULL DEFAULT FALSE,
+                thinking_budget_max       INT          NULL,
+                reasoning_effort_allowed  BOOLEAN      NOT NULL DEFAULT FALSE,
+                CONSTRAINT pk_llm_model PRIMARY KEY (id),
+                CONSTRAINT uk_llm_model_code UNIQUE (provider_id, model_code),
+                CONSTRAINT fk_llm_model_provider FOREIGN KEY (provider_id) REFERENCES llm_provider (id),
+                CONSTRAINT ck_llm_model_tokens_param CHECK (max_tokens_param IN ('max_tokens', 'max_completion_tokens'))
+              );
+              CREATE TABLE intent (
+                id             BIGINT       NOT NULL AUTO_INCREMENT,
+                intent_code    VARCHAR(30)  NOT NULL,
+                intent_name    VARCHAR(100) NOT NULL,
+                description    VARCHAR(500) NOT NULL,
+                display_order  INT          NOT NULL DEFAULT 0,
+                is_enabled     BOOLEAN      NOT NULL DEFAULT TRUE,
+                CONSTRAINT pk_intent PRIMARY KEY (id),
+                CONSTRAINT uk_intent_code UNIQUE (intent_code)
+              );
+              INSERT INTO llm_provider (id, provider_code, provider_name, display_order) VALUES
+                (1, 'ANTHROPIC', 'Anthropic', 1),
+                (2, 'OPENAI',    'OpenAI',    2);
+              INSERT INTO llm_model (id, provider_id, model_code, model_name, display_order, max_tokens_param, default_max_tokens,
+                                     max_tokens_limit, temperature_allowed, temperature_min, temperature_max, top_p_allowed,
+                                     top_k_allowed, stop_words_allowed, penalty_allowed, thinking_allowed, thinking_budget_max,
+                                     reasoning_effort_allowed) VALUES
+                (1, 1, 'claude-opus-5-5',   'Claude Opus 5.5',   1, 'max_tokens',            1024, 64000, FALSE, NULL, NULL, FALSE, FALSE, TRUE,  FALSE, TRUE,  32000, FALSE),
+                (2, 1, 'claude-sonnet-5-5', 'Claude Sonnet 5.5', 2, 'max_tokens',            1024, 64000, FALSE, NULL, NULL, FALSE, FALSE, TRUE,  FALSE, TRUE,  32000, FALSE),
+                (3, 1, 'claude-haiku-5-5',  'Claude Haiku 5.5',  3, 'max_tokens',            1024, 64000, FALSE, NULL, NULL, FALSE, FALSE, TRUE,  FALSE, TRUE,  32000, FALSE),
+                (4, 1, 'claude-fable-5-2',  'Claude Fable 5.2',  4, 'max_tokens',            1024, 64000, FALSE, NULL, NULL, FALSE, FALSE, TRUE,  FALSE, TRUE,  32000, FALSE),
+                (5, 2, 'gpt-6.2-astra',     'GPT-6.2 Astra',     1, 'max_completion_tokens', 1024, 32000, FALSE, NULL, NULL, FALSE, FALSE, FALSE, FALSE, FALSE, NULL,  TRUE),
+                (6, 2, 'gpt-6.2-sol',       'GPT-6.2 Sol',       2, 'max_completion_tokens', 1024, 32000, FALSE, NULL, NULL, FALSE, FALSE, FALSE, FALSE, FALSE, NULL,  TRUE),
+                (7, 2, 'gpt-4o',            'GPT-4o',            3, 'max_completion_tokens', 1024, 16384, TRUE,  0.00, 2.00, TRUE,  FALSE, TRUE,  TRUE,  FALSE, NULL,  FALSE);
+              INSERT INTO intent (id, intent_code, intent_name, description, display_order) VALUES
+                (1, 'REFUND_AMOUNT',   'Refund amount',           'How much money comes back for a cancellation at a given time.', 1),
+                (2, 'NO_SHOW',         'Missed the trip',         'The customer did not board or missed the bus, train or flight.', 2),
+                (3, 'REFUND_TIMELINE', 'When the refund arrives', 'How long until the money is credited.', 3),
+                (4, 'REFUND_METHOD',   'How the refund is paid',  'To which account or payment method the money goes.', 4),
+                (5, 'OUT_OF_SCOPE',    'Not about refunds',       'Questions the assistant does not handle, such as new bookings or travel tips.', 5)
